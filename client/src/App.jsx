@@ -86,8 +86,9 @@ export default function App() {
   }
 
   // Load all app data whenever currentUser or currentMonthStr changes
-  const loadAppData = useCallback(async () => {
-    if (!currentUser) return;
+  const currentUserId = currentUser?.id;
+  const loadAppData = useCallback(async (showFeedback = false) => {
+    if (!currentUserId) return;
 
     try {
       const [usersData, shiftsData, typesData, holidaysData, swapsData, notesData] = await Promise.all([
@@ -105,16 +106,30 @@ export default function App() {
       setHolidays(holidaysData);
       setSwaps(swapsData);
       setNotes(notesData);
+
+      if (showFeedback) {
+        try {
+          const me = await api.auth.me();
+          setCurrentUser(me);
+          localStorage.setItem('shiftflow_user', JSON.stringify(me));
+        } catch {
+          // ignore if /me fails transiently while other data succeeded
+        }
+        showToast('รีเฟรชข้อมูลล่าสุดเรียบร้อยแล้ว');
+      }
     } catch (err) {
       console.error('Error loading data:', err);
+      if (showFeedback) {
+        showToast('ไม่สามารถรีเฟรชข้อมูลได้: ' + (err.message || 'เกิดข้อผิดพลาด'), 'error');
+      }
     }
-  }, [currentUser, currentMonthStr]);
+  }, [currentUserId, currentMonthStr, showToast]);
 
   useEffect(() => {
-    if (currentUser) {
+    if (currentUserId) {
       loadAppData();
     }
-  }, [currentUser, loadAppData]);
+  }, [currentUserId, loadAppData]);
 
   // Demo Switch User Handler
   async function handleSwitchUser(newUserId) {
@@ -229,7 +244,7 @@ export default function App() {
         setActiveTab={setActiveTab}
         pendingSwapCount={pendingSwapCount}
         onLogout={handleLogout}
-        onRefresh={loadAppData}
+        onRefresh={() => loadAppData(true)}
       />
 
       {/* Main Content Area */}

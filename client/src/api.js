@@ -12,7 +12,7 @@ async function fetchJson(url, options = {}) {
     ...options.headers,
   };
 
-  const res = await fetch(url, { ...options, headers });
+  const res = await fetch(url, { cache: 'no-store', ...options, headers });
   const data = await res.json().catch(() => ({}));
 
   if (!res.ok) {

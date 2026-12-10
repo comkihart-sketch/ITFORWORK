@@ -15,10 +15,14 @@ export default function Navbar({
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   const handleRefresh = async () => {
+    if (isRefreshing) return;
     if (onRefresh) {
       setIsRefreshing(true);
-      await onRefresh();
-      setTimeout(() => setIsRefreshing(false), 500);
+      try {
+        await onRefresh();
+      } finally {
+        setTimeout(() => setIsRefreshing(false), 400);
+      }
     } else {
       window.location.reload();
     }
@@ -50,8 +54,9 @@ export default function Navbar({
           {/* Refresh Button */}
           <button
             onClick={handleRefresh}
+            disabled={isRefreshing}
             title="รีเฟรชข้อมูล"
-            className="relative p-2 rounded-xl text-slate-600 hover:bg-slate-100 hover:text-indigo-600 transition"
+            className="relative p-2 rounded-xl text-slate-600 hover:bg-slate-100 hover:text-indigo-600 transition disabled:opacity-60"
           >
             <RefreshCw className={`w-5 h-5 ${isRefreshing ? 'animate-spin text-indigo-600' : ''}`} />
           </button>
