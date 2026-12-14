@@ -6,6 +6,7 @@ const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 const path = require('path');
 const { dbAdapter } = require('./dbAdapter');
+const createAgentRouter = require('./agentRouter');
 const {
   notifySwapRequested,
   notifySwapApproved,
@@ -20,6 +21,7 @@ const JWT_SECRET = process.env.JWT_SECRET || 'shiftflow_super_secret_key_2026';
 app.use(cors({ origin: true, credentials: true }));
 app.use(express.json());
 app.use(cookieParser());
+app.use('/api/agent', createAgentRouter({ dbAdapter, bearerToken: process.env.AGENT_API_TOKEN }));
 
 // Auth Middleware
 function verifyTokenWithFallback(token) {
