@@ -1,13 +1,18 @@
 const express = require('express');
 
-function getTodayStrings() {
-  const now = new Date();
-  const yyyy = now.getFullYear();
-  const mm = String(now.getMonth() + 1).padStart(2, '0');
-  const dd = String(now.getDate()).padStart(2, '0');
+/**
+ * Get current date strings strictly in Thailand timezone (UTC+7),
+ * so Vercel (UTC) and local Windows always agree on "today" and "tomorrow".
+ */
+function getThailandDates(offsetDays = 0) {
+  const bkkMs = Date.now() + 7 * 60 * 60 * 1000 + offsetDays * 24 * 60 * 60 * 1000;
+  const d = new Date(bkkMs);
+  const yyyy = d.getUTCFullYear();
+  const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(d.getUTCDate()).padStart(2, '0');
   return {
     month: `${yyyy}-${mm}`,
-    today: `${yyyy}-${mm}-${dd}`,
+    date: `${yyyy}-${mm}-${dd}`,
   };
 }
 
@@ -36,6 +41,7 @@ module.exports = function createAgentRouter({ dbAdapter, bearerToken }) {
         ok: true,
         status: 'online',
         project: 'ShiftFlow Department Roster',
+        today: getThailandDates(0).date,
         dbMode: dbAdapter.isSupabase ? 'supabase' : 'sqlite',
         discordConfigured: Boolean(
           process.env.DISCORD_BOT_TOKEN && process.env.DISCORD_CHANNEL_ID
@@ -48,13 +54,19 @@ module.exports = function createAgentRouter({ dbAdapter, bearerToken }) {
     }
   });
 
-  // Level 1: Compact JSON summary for Gemini Flash-Lite voice response
-  router.get('/summary', async (_req, res) => {
+  // Level 1: Compact JSON summary (supports any date in the month + Thailand UTC+7)
+  router.get('/summary', async (req, res) => {
     try {
-      const { month, today } = getTodayStrings();
+      const todayInfo = getThailandDates(0);
+      const tomorrowInfo = getThailandDates(1);
+      const requestedMonth =
+        typeof req.query.month === 'string' && /^\d{4}-\d{2}$/.test(req.query.month)
+          ? req.query.month
+          : todayInfo.month;
+
       const [users, shifts, shiftTypes, swaps, holidays] = await Promise.all([
         dbAdapter.getAllUsers(),
-        dbAdapter.getShifts(month),
+        dbAdapter.getShifts(requestedMonth),
         dbAdapter.getShiftTypes(),
         dbAdapter.getSwaps(),
         dbAdapter.getHolidays(),
@@ -67,25 +79,36 @@ module.exports = function createAgentRouter({ dbAdapter, bearerToken }) {
         (shiftTypes || []).map((t) => [t.id, t.name || t.code])
       );
 
-      const todayShifts = (shifts || [])
-        .filter((s) => String(s.shift_date).startsWith(today))
-        .map((s) => ({
-          user: userMap.get(s.user_id) || s.user_id,
-          shift: typeMap.get(s.shift_type_id) || s.shift_type_id,
-          note: s.note || null,
-        }));
+      // Compact map for every day in the month so Friday can answer ANY date (e.g. "วันที่ 15", "พรุ่งนี้")
+      const rosterByDate = {};
+      for (const s of shifts || []) {
+        const dateKey = String(s.shift_date).slice(0, 10);
+        if (!rosterByDate[dateKey]) rosterByDate[dateKey] = [];
+        const userName = userMap.get(s.user_id) || String(s.user_id);
+        const shiftName = typeMap.get(s.shift_type_id) || String(s.shift_type_id);
+        rosterByDate[dateKey].push(
+          s.note ? `${userName}: ${shiftName} (${s.note})` : `${userName}: ${shiftName}`
+        );
+      }
 
       const pendingSwaps = (swaps || []).filter((s) => s.status === 'PENDING');
-      const todayHoliday = (holidays || []).find((h) =>
-        String(h.holiday_date).startsWith(today)
-      );
+      const monthHolidays = (holidays || [])
+        .filter((h) => String(h.holiday_date).startsWith(requestedMonth))
+        .map((h) => ({
+          date: String(h.holiday_date).slice(0, 10),
+          name: h.name,
+        }));
 
       res.json({
         ok: true,
-        date: today,
-        holiday: todayHoliday ? todayHoliday.name : null,
-        todayRosterCount: todayShifts.length,
-        todayRoster: todayShifts,
+        timezone: 'Asia/Bangkok',
+        today: todayInfo.date,
+        tomorrow: tomorrowInfo.date,
+        month: requestedMonth,
+        todayRoster: rosterByDate[todayInfo.date] || [],
+        tomorrowRoster: rosterByDate[tomorrowInfo.date] || [],
+        rosterByDate,
+        holidays: monthHolidays,
         pendingSwapsCount: pendingSwaps.length,
       });
     } catch (err) {
@@ -97,7 +120,7 @@ module.exports = function createAgentRouter({ dbAdapter, bearerToken }) {
   router.post('/action', async (req, res) => {
     try {
       const { action } = req.body || {};
-      const { month, today } = getTodayStrings();
+      const { month, date: today } = getThailandDates(0);
 
       if (action === 'check_today_roster') {
         const [users, shifts, shiftTypes] = await Promise.all([
